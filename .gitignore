@@ -1,0 +1,7 @@
+﻿.settings
+.classpath
+.project
+.claude
+.svn
+target
+deploy/jjpv.exe

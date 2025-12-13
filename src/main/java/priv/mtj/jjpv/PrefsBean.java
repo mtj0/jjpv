@@ -2,15 +2,13 @@ package priv.mtj.jjpv;
 
 import java.util.prefs.Preferences;
 
-import org.colllibui.beanmeta.BeanProperty;
-
 public class PrefsBean {
    private boolean maxOnStartup = false;
    private boolean ignTop = false;
    private boolean ignBottom = false;
    private boolean ignLeft = false;
    private boolean ignRight = false;
-   
+
    public PrefsBean() {
    }
 
@@ -22,7 +20,6 @@ public class PrefsBean {
       this.ignRight = ignRight;
    }
 
-   @BeanProperty(index = 1, label = "Maximize on startup")
    public boolean isMaxOnStartup() {
       return maxOnStartup;
    }
@@ -31,7 +28,6 @@ public class PrefsBean {
       this.maxOnStartup = maxOnStartup;
    }
 
-   @BeanProperty(index = 2, label = "Ignore top screen insets")
    public boolean isIgnTop() {
       return ignTop;
    }
@@ -40,7 +36,6 @@ public class PrefsBean {
       this.ignTop = ignTop;
    }
 
-   @BeanProperty(index = 3, label = "Ignore bottom screen insets")
    public boolean isIgnBottom() {
       return ignBottom;
    }
@@ -49,7 +44,6 @@ public class PrefsBean {
       this.ignBottom = ignBottom;
    }
 
-   @BeanProperty(index = 4, label = "Ignore left screen insets")
    public boolean isIgnLeft() {
       return ignLeft;
    }
@@ -58,7 +52,6 @@ public class PrefsBean {
       this.ignLeft = ignLeft;
    }
 
-   @BeanProperty(index = 5, label = "Ignore right screen insets")
    public boolean isIgnRight() {
       return ignRight;
    }

@@ -5,3 +5,4 @@
 .svn
 target
 deploy/jjpv.exe
+deploy/output

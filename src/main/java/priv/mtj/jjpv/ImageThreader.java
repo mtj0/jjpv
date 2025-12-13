@@ -10,8 +10,10 @@ import java.util.ArrayList;
 import java.util.ListIterator;
 import java.util.concurrent.LinkedBlockingQueue;
 
-import org.colllib.proxies.MulticallProxy;
-import org.colllib.util.CollectionUtil;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import priv.mtj.jjpv.ImgStruct.Status;
 import priv.mtj.jjpv.ImgStruct.Type;
@@ -23,18 +25,18 @@ public final class ImageThreader {
 
    private static final int MAX_PREP_DISTANCE = 8;
 
-   private ArrayList<ImgStruct>             images; // all structs
-   private LinkedBlockingQueue<ImgStruct>   downloadQueue;
-   private LinkedBlockingQueue<ImgStruct>   prepQueue;
-   private Thread                           downloadThread;
-   private Thread                           prepThread;
+   private ArrayList<ImgStruct> images; // all structs
+   private LinkedBlockingQueue<ImgStruct> downloadQueue;
+   private LinkedBlockingQueue<ImgStruct> prepQueue;
+   private Thread downloadThread;
+   private Thread prepThread;
 
-   private int                              currentViewIndex = -1;
+   private int currentViewIndex = -1;
 
-   private MulticallProxy<ThreaderUpdateListener> listeners;
-   
+   private List<ThreaderUpdateListener> listeners;
+
    // ltc
-   private Connection                       conn;
+   private Connection conn;
 
    public ImageThreader() {
       images = new ArrayList<>();
@@ -42,8 +44,8 @@ public final class ImageThreader {
       prepQueue = new LinkedBlockingQueue<>();
 
       maybeSetupLongtermCache();
-      
-      listeners = new MulticallProxy<>(ThreaderUpdateListener.class);
+
+      listeners = new CopyOnWriteArrayList<>();
 
       downloadThread = new Thread(downloadThreadBody, "download thread");
       prepThread = new Thread(prepThreadBody, "prep thread");
@@ -52,7 +54,7 @@ public final class ImageThreader {
       downloadThread.start();
       prepThread.start();
    }
-   
+
    /**
     * Check, whether the current machine has a configured LTC. If so, init conn.
     */
@@ -65,8 +67,7 @@ public final class ImageThreader {
          rs.next();
          rs.close();
          pstmt.close();
-      }
-      catch(ClassNotFoundException | SQLException e) {
+      } catch (ClassNotFoundException | SQLException e) {
          JJPv.LOG.warn("cannot setup ltc, working without database");
          conn = null;
       }
@@ -82,12 +83,12 @@ public final class ImageThreader {
 
    public synchronized void addImage(ImgStruct image) {
       images.add(image);
-      if(image.getImageType() == ImgStruct.Type.REMOTE)
+      if (image.getImageType() == ImgStruct.Type.REMOTE)
          enqueueDownload(image);
-      else if(image.getImageType() == ImgStruct.Type.LOCAL)
-         if(images.size() <= MAX_PREP_DISTANCE)
+      else if (image.getImageType() == ImgStruct.Type.LOCAL)
+         if (images.size() <= MAX_PREP_DISTANCE)
             enqueuePrepare(image);
-      listeners.getProxyInterface().threaderUpdates();
+      notifyListeners();
    }
 
    private void enqueueDownload(ImgStruct image) {
@@ -101,18 +102,17 @@ public final class ImageThreader {
    private Runnable downloadThreadBody = new Runnable() {
       public void run() {
          try {
-            while(true) {
+            while (true) {
                ImgStruct toDown = downloadQueue.take();
                toDown.performDownload(conn);
-               if(toDown.getImageType() != ImgStruct.Type.ERROR) {
+               if (toDown.getImageType() != ImgStruct.Type.ERROR) {
                   int idx = images.indexOf(toDown);
-                  if(currentViewIndex < 0 || Math.abs(currentViewIndex - idx) <= MAX_PREP_DISTANCE)
+                  if (currentViewIndex < 0 || Math.abs(currentViewIndex - idx) <= MAX_PREP_DISTANCE)
                      enqueuePrepare(toDown);
                }
-               listeners.getProxyInterface().threaderUpdates();
+               notifyListeners();
             }
-         }
-         catch(InterruptedException e) {
+         } catch (InterruptedException e) {
             throw new RuntimeException(e);
          }
       }
@@ -121,13 +121,12 @@ public final class ImageThreader {
    private Runnable prepThreadBody = new Runnable() {
       public void run() {
          try {
-            while(true) {
+            while (true) {
                ImgStruct toPrep = prepQueue.take();
                toPrep.prepareImage();
-               listeners.getProxyInterface().threaderUpdates();
+               notifyListeners();
             }
-         }
-         catch(InterruptedException e) {
+         } catch (InterruptedException e) {
             throw new RuntimeException(e);
          }
       }
@@ -135,13 +134,14 @@ public final class ImageThreader {
 
    public synchronized void notifyPrepareEnd(ImgStruct imgStruct) {
       notifyAll();
-      listeners.getProxyInterface().threaderUpdates();
+      notifyListeners();
    }
 
    public synchronized void dump() {
       System.out.printf("\n%d %d %d\n", images.size(), downloadQueue.size(), prepQueue.size());
-      for(int i = 0; i < images.size(); i++)
-         System.out.printf("%02d: %s %s %s\n", i, images.get(i).getOrigLocation(), images.get(i).getImageType(), images.get(i).getStatus());
+      for (int i = 0; i < images.size(); i++)
+         System.out.printf("%02d: %s %s %s\n", i, images.get(i).getOrigLocation(), images.get(i).getImageType(),
+               images.get(i).getStatus());
    }
 
    public int getImageCount() {
@@ -150,8 +150,8 @@ public final class ImageThreader {
 
    public int getDownloadedImageCount() {
       int cnt = 0;
-      for(ImgStruct im : images)
-         if(CollectionUtil.in(im.getStatus(), Status.PRESENT, Status.READY, Status.PREPARING))
+      for (ImgStruct im : images)
+         if (EnumSet.of(Status.PRESENT, Status.READY, Status.PREPARING).contains(im.getStatus()))
             cnt++;
       return cnt;
    }
@@ -174,63 +174,70 @@ public final class ImageThreader {
       int n = images.size();
 
       ArrayList<Integer> prepIndices = new ArrayList<>();
-      for(int i = -MAX_PREP_DISTANCE; i <= MAX_PREP_DISTANCE; i++)
+      for (int i = -MAX_PREP_DISTANCE; i <= MAX_PREP_DISTANCE; i++)
          prepIndices.add((currentViewIndex + i + n) % n);
 
-      //System.out.println("Threader: setCurrIndex " + index + " => pi = " + prepIndices);
-      for(int i = 0; i < n; i++) {
+      // System.out.println("Threader: setCurrIndex " + index + " => pi = " +
+      // prepIndices);
+      for (int i = 0; i < n; i++) {
          ImgStruct im = images.get(i);
-         if(CollectionUtil.in(im.getStatus(), Status.PREPARING, Status.READY) && !prepIndices.contains(i)) {
+         if (EnumSet.of(Status.PREPARING, Status.READY).contains(im.getStatus()) && !prepIndices.contains(i)) {
             im.unloadImage();
-            //System.out.println("Threader: unloading at " + i);
-         }
-         else if(im.getStatus() == Status.PRESENT && prepIndices.contains(i)) {
+            // System.out.println("Threader: unloading at " + i);
+         } else if (im.getStatus() == Status.PRESENT && prepIndices.contains(i)) {
             enqueuePrepare(im);
-            //System.out.println("Threader: enqueue prep at " + i);
+            // System.out.println("Threader: enqueue prep at " + i);
          }
       }
-      listeners.getProxyInterface().threaderUpdates();
+      notifyListeners();
    }
-   
+
    public int saveAllHttpToDir(File targetDir, int batchNo) {
       int n = 0;
-      for(ImgStruct img : images)
-         if(img.getImageType() == Type.REMOTE && CollectionUtil.in(img.getStatus(), Status.PRESENT, Status.PREPARING, Status.READY))
-            if(batchNo == -1 || img.getBatchNumber() == batchNo)
-               if(img.copyLocalFileToDir(targetDir))
+      for (ImgStruct img : images)
+         if (img.getImageType() == Type.REMOTE
+               && EnumSet.of(Status.PRESENT, Status.PREPARING, Status.READY).contains(img.getStatus()))
+            if (batchNo == -1 || img.getBatchNumber() == batchNo)
+               if (img.copyLocalFileToDir(targetDir))
                   n++;
       return n;
    }
-   
+
    public boolean hasMultipleBatches() {
       return images.stream().map(i -> i.getBatchNumber()).distinct().count() > 1;
    }
 
    public synchronized int removeBatch(int batchNumber) {
-      for(ListIterator<ImgStruct> i = images.listIterator(); i.hasNext(); ) {
+      for (ListIterator<ImgStruct> i = images.listIterator(); i.hasNext();) {
          ImgStruct ic = i.next();
-         if(ic.getBatchNumber() == batchNumber) {
+         if (ic.getBatchNumber() == batchNumber) {
             i.remove();
             downloadQueue.remove(ic);
             prepQueue.remove(ic);
          }
       }
       int nextIdx = 0;
-      for(int i = 0; i < images.size(); i++)
-         if(images.get(i).getBatchNumber() > batchNumber)
+      for (int i = 0; i < images.size(); i++)
+         if (images.get(i).getBatchNumber() > batchNumber)
             nextIdx = i;
-      
+
       ImgStruct nextImg = images.get(nextIdx);
-      if(nextImg.getStatus() == Status.PRESENT) {
+      if (nextImg.getStatus() == Status.PRESENT) {
          boolean inPrep = false;
-         for(ImgStruct im : prepQueue)
-            if(im == nextImg)
+         for (ImgStruct im : prepQueue)
+            if (im == nextImg)
                inPrep = true;
-         if(!inPrep)
+         if (!inPrep)
             prepQueue.add(nextImg);
       }
-      
-      listeners.getProxyInterface().threaderUpdates();
+
+      notifyListeners();
       return nextIdx;
+   }
+
+   private void notifyListeners() {
+      for (ThreaderUpdateListener l : listeners) {
+         l.threaderUpdates();
+      }
    }
 }

@@ -38,7 +38,7 @@ import javax.xml.transform.TransformerFactoryConfigurationError;
 import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.stream.StreamResult;
 
-import org.colllib.util.CollectionUtil;
+import java.util.EnumSet;
 import org.jsoup.Connection.Response;
 import org.jsoup.Jsoup;
 import org.w3c.dom.Node;
@@ -62,8 +62,7 @@ public class ImgStruct {
          transformer = TransformerFactory.newInstance().newTransformer();
          transformer.setOutputProperty(OutputKeys.INDENT, "yes");
          transformer.setOutputProperty("{http://xml.apache.org/xslt}indent-amount", "2");
-      }
-      catch(TransformerConfigurationException | IllegalArgumentException | TransformerFactoryConfigurationError e) {
+      } catch (TransformerConfigurationException | IllegalArgumentException | TransformerFactoryConfigurationError e) {
          e.printStackTrace(System.err);
          transformer = null;
       }
@@ -74,29 +73,30 @@ public class ImgStruct {
       REMOTE,
       ERROR
    };
+
    public static enum Status {
-      IDLE,        // Not doing anything
+      IDLE, // Not doing anything
       DOWNLOADING, // Copying remote http to local file
-      PRESENT,     // We have a local file
-      PREPARING,   // Toolkit.prepareImage has been called, but not finished yet
-      READY,       // Toolkit.prepareImage is done, we can render to screen
-      ERROR        // Bäm
+      PRESENT, // We have a local file
+      PREPARING, // Toolkit.prepareImage has been called, but not finished yet
+      READY, // Toolkit.prepareImage is done, we can render to screen
+      ERROR // Bäm
    };
 
-   private String        origLocation;
+   private String origLocation;
    private ImageThreader threader;
-   private int           batchNumber;
-   private File          localFile;
-   private URL           remoteLocation;
-   private String        referer;
-   private Type          imageType;
+   private int batchNumber;
+   private File localFile;
+   private URL remoteLocation;
+   private String referer;
+   private Type imageType;
    private BufferedImage image;
-   private Dimension     origDimension;
-   private Status        status;
+   private Dimension origDimension;
+   private Status status;
    @SuppressWarnings("unused")
-   private String        errorMessage;
+   private String errorMessage;
 
-   private String        meta;
+   private String meta;
 
    public ImgStruct(String origLocation, ImageThreader threader, int batchNumber) {
       this.origLocation = origLocation;
@@ -105,23 +105,21 @@ public class ImgStruct {
 
       // local file or remote URL?
       File f = new File(origLocation);
-      if(f.exists()) {
+      if (f.exists()) {
          localFile = f;
          imageType = Type.LOCAL;
          status = Status.PRESENT;
-      }
-      else {
+      } else {
          try {
             int bslIdx = origLocation.indexOf('\\');
-            if(bslIdx > 0) {
+            if (bslIdx > 0) {
                referer = origLocation.substring(bslIdx + 1);
                origLocation = origLocation.substring(0, bslIdx);
             }
             remoteLocation = new URL(origLocation);
             imageType = Type.REMOTE;
             status = Status.IDLE;
-         }
-         catch(MalformedURLException e) {
+         } catch (MalformedURLException e) {
             imageType = Type.ERROR;
             status = Status.ERROR;
          }
@@ -158,44 +156,44 @@ public class ImgStruct {
 
    /**
     * Called by threader from downloader thread
+    * 
     * @param conn
     */
    public void performDownload(Connection conn) {
-      if(imageType == Type.REMOTE) {
+      if (imageType == Type.REMOTE) {
          JJPv.LOG.info("Start download of " + remoteLocation.toExternalForm());
 
          // check, whether we already have it in the cache
-        if(conn != null) {
-           try {
-              PreparedStatement pstmt = conn.prepareStatement("select content from ltc.longtermcache where uri = ?");
-              pstmt.setString(1, remoteLocation.toExternalForm());
-              ResultSet rs = pstmt.executeQuery();
-              File tempFile = File.createTempFile("img", ".tmp");
-              tempFile.deleteOnExit();
-              if(rs.next()) {
-                 Files.copy(rs.getBinaryStream(1), tempFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                 rs.close();
-                 pstmt.close();
-                 pstmt = conn.prepareStatement("update ltc.longtermcache set accessed = ? where uri = ?");
-                 pstmt.setTimestamp(1, new Timestamp(System.currentTimeMillis()));
-                 pstmt.setString(2, remoteLocation.toExternalForm());
-                 pstmt.executeUpdate();
-                 pstmt.close();
-                 localFile = tempFile;
-                 status = Status.PRESENT;
+         if (conn != null) {
+            try {
+               PreparedStatement pstmt = conn.prepareStatement("select content from ltc.longtermcache where uri = ?");
+               pstmt.setString(1, remoteLocation.toExternalForm());
+               ResultSet rs = pstmt.executeQuery();
+               File tempFile = File.createTempFile("img", ".tmp");
+               tempFile.deleteOnExit();
+               if (rs.next()) {
+                  Files.copy(rs.getBinaryStream(1), tempFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                  rs.close();
+                  pstmt.close();
+                  pstmt = conn.prepareStatement("update ltc.longtermcache set accessed = ? where uri = ?");
+                  pstmt.setTimestamp(1, new Timestamp(System.currentTimeMillis()));
+                  pstmt.setString(2, remoteLocation.toExternalForm());
+                  pstmt.executeUpdate();
+                  pstmt.close();
+                  localFile = tempFile;
+                  status = Status.PRESENT;
 
-                 JJPv.LOG.info(remoteLocation.toExternalForm() + " pulled from ltc");
-                 return;
-              }
-              rs.close();
-              pstmt.close();
-           }
-           catch(SQLException | IOException e) {
-              JJPv.LOG.error("error trying to read/access ltc", e);
-           }
-        }
+                  JJPv.LOG.info(remoteLocation.toExternalForm() + " pulled from ltc");
+                  return;
+               }
+               rs.close();
+               pstmt.close();
+            } catch (SQLException | IOException e) {
+               JJPv.LOG.error("error trying to read/access ltc", e);
+            }
+         }
 
-        // No -> download
+         // No -> download
          try {
             status = Status.DOWNLOADING;
             File tempFile = doDownload();
@@ -203,9 +201,10 @@ public class ImgStruct {
             status = Status.PRESENT;
 
             // ... and if cache is active: store
-            if(conn != null) {
+            if (conn != null) {
                try {
-                  PreparedStatement pstmt = conn.prepareStatement("insert into ltc.longtermcache (uri, created, accessed, content) values (?, ?, ?, ?)");
+                  PreparedStatement pstmt = conn.prepareStatement(
+                        "insert into ltc.longtermcache (uri, created, accessed, content) values (?, ?, ?, ?)");
                   Timestamp now = new Timestamp(System.currentTimeMillis());
                   pstmt.setString(1, remoteLocation.toExternalForm());
                   pstmt.setTimestamp(2, now);
@@ -213,13 +212,11 @@ public class ImgStruct {
                   pstmt.setBinaryStream(4, new FileInputStream(tempFile));
                   pstmt.executeUpdate();
                   System.out.println(remoteLocation.toExternalForm() + " pushed to ltc");
-               }
-               catch(SQLException | IOException e) {
+               } catch (SQLException | IOException e) {
                   System.err.println("error trying to read/access ltc: " + e);
                }
             }
-         }
-         catch(IOException e) {
+         } catch (IOException e) {
             JJPv.LOG.error("connection to " + remoteLocation.toExternalForm() + " failed", e);
             e.printStackTrace();
             imageType = Type.ERROR;
@@ -240,7 +237,7 @@ public class ImgStruct {
       try {
          JJPv.LOG.info("open connection to " + remoteLocation.toExternalForm());
          URLConnection connection = remoteLocation.openConnection();
-         if(referer != null) {
+         if (referer != null) {
             JJPv.LOG.info("connection to " + remoteLocation.toExternalForm() + ": set referer to " + referer);
             connection.addRequestProperty("Referer", referer);
          }
@@ -249,7 +246,7 @@ public class ImgStruct {
          int sc = getStatusCode(connection);
          JJPv.LOG.info("connection to " + remoteLocation.toExternalForm() + ": status code is " + sc);
 
-         if(sc >= 300 && sc < 400) {
+         if (sc >= 300 && sc < 400) {
             String redirectTo = connection.getHeaderField("Location");
             JJPv.LOG.info("connection to " + remoteLocation.toExternalForm() + ": redirect Location is " + redirectTo);
             remoteLocation = new URL(redirectTo);
@@ -263,7 +260,7 @@ public class ImgStruct {
          OutputStream os = new FileOutputStream(tempFile);
          byte[] buf = new byte[1024];
          int n, total = 0;
-         while((n = is.read(buf)) > 0) {
+         while ((n = is.read(buf)) > 0) {
             os.write(buf, 0, n);
             total += n;
          }
@@ -271,15 +268,13 @@ public class ImgStruct {
          os.close();
          JJPv.LOG.info("connection to " + remoteLocation.toExternalForm() + ": ready [" + total + " bytes read]");
          return tempFile;
-      }
-      catch(SSLHandshakeException e) {
+      } catch (SSLHandshakeException e) {
          JJPv.LOG.error("SSL handshake failed");
-         if(remoteLocation.getProtocol().equals("https")) {
+         if (remoteLocation.getProtocol().equals("https")) {
             JJPv.LOG.error("perform fallback to http");
             remoteLocation = new URL(remoteLocation.toExternalForm().replaceFirst("https", "http"));
             return doDownload();
-         }
-         else {
+         } else {
             JJPv.LOG.error("SSL handshake exception for non-https...?");
             throw new IOException(e);
          }
@@ -287,9 +282,9 @@ public class ImgStruct {
    }
 
    private int getStatusCode(URLConnection conn) throws IOException {
-      if(conn instanceof HttpURLConnection)
+      if (conn instanceof HttpURLConnection)
          return ((HttpURLConnection) conn).getResponseCode();
-      else if(conn instanceof HttpsURLConnection)
+      else if (conn instanceof HttpsURLConnection)
          return ((HttpsURLConnection) conn).getResponseCode();
       return -1;
    }
@@ -306,14 +301,15 @@ public class ImgStruct {
          JJPv.LOG.info("open connection to " + remoteLocation.toExternalForm());
 
          org.jsoup.Connection connection = Jsoup.connect(remoteLocation.toExternalForm())
-            //.header("User-Agent:", "Mozilla/5.0 (Windows NT 10.0; WOW64; rv:46.0) Gecko/20100101 Firefox/46.0")
-            //.header("Accept-Language", "en-US,en;q=0.5")
-            //.header("Accept-Encoding", "gzip")
-            //.header("DNT", "1")
-            .ignoreContentType(true)
-            .followRedirects(true);
+               // .header("User-Agent:", "Mozilla/5.0 (Windows NT 10.0; WOW64; rv:46.0)
+               // Gecko/20100101 Firefox/46.0")
+               // .header("Accept-Language", "en-US,en;q=0.5")
+               // .header("Accept-Encoding", "gzip")
+               // .header("DNT", "1")
+               .ignoreContentType(true)
+               .followRedirects(true);
 
-         if(referer != null) {
+         if (referer != null) {
             JJPv.LOG.info("connection to " + remoteLocation.toExternalForm() + ": set referer to " + referer);
             connection = connection.header("Referer", referer);
          }
@@ -330,27 +326,24 @@ public class ImgStruct {
          JJPv.LOG.info("connection to " + remoteLocation.toExternalForm() + ": ready [" + b.length + " bytes read]");
 
          return tempFile;
-      }
-      catch(SSLHandshakeException e) {
+      } catch (SSLHandshakeException e) {
          JJPv.LOG.error("SSL handshake failed");
-         if(remoteLocation.getProtocol().equals("https")) {
+         if (remoteLocation.getProtocol().equals("https")) {
             JJPv.LOG.error("perform fallback to http");
             remoteLocation = new URL(remoteLocation.toExternalForm().replaceFirst("https", "http"));
             return doDownload();
-         }
-         else {
+         } else {
             JJPv.LOG.error("SSL handshake exception for non-https...?");
             throw new IOException(e);
          }
       }
    }
 
-
    public void prepareImage() {
       status = Status.PREPARING;
-      try(ImageInputStream iis = ImageIO.createImageInputStream(localFile)) {
+      try (ImageInputStream iis = ImageIO.createImageInputStream(localFile)) {
          Iterator<ImageReader> readers = ImageIO.getImageReaders(iis);
-         if(readers.hasNext()) {
+         if (readers.hasNext()) {
             ImageReader reader = readers.next();
             reader.setInput(iis, true);
             image = reader.read(0);
@@ -358,12 +351,10 @@ public class ImgStruct {
             IIOMetadata metadata = reader.getImageMetadata(0);
             extractMetadata(metadata);
             status = Status.READY;
-         }
-         else {
+         } else {
             status = Status.ERROR;
          }
-      }
-      catch(IOException e) {
+      } catch (IOException e) {
          // Fallback to previous more robust version
          prepareImage_old();
          return;
@@ -371,15 +362,13 @@ public class ImgStruct {
       threader.notifyPrepareEnd(this);
    }
 
-
    public void prepareImage_old() {
       status = Status.PREPARING;
       try {
          image = ImageIO.read(localFile);
          origDimension = new Dimension(image.getWidth(), image.getHeight());
          status = Status.READY;
-      }
-      catch(IOException e) {
+      } catch (IOException e) {
          status = Status.ERROR;
          throw new RuntimeException(e);
       }
@@ -387,11 +376,11 @@ public class ImgStruct {
    }
 
    private void extractMetadata(IIOMetadata metadata) {
-      if(metadata == null) {
+      if (metadata == null) {
          meta = "<none>";
          return;
       }
-      if(transformer == null) {
+      if (transformer == null) {
          meta = "<xml setup error>";
          return;
       }
@@ -399,12 +388,12 @@ public class ImgStruct {
          StringWriter allOut = new StringWriter();
 
          String[][] mdf = {
-            metadata.getMetadataFormatNames(),
-            metadata.getExtraMetadataFormatNames()
+               metadata.getMetadataFormatNames(),
+               metadata.getExtraMetadataFormatNames()
          };
-         for(String[] namesList : mdf) {
-            if(namesList != null) {
-               for(String name : namesList) {
+         for (String[] namesList : mdf) {
+            if (namesList != null) {
+               for (String name : namesList) {
                   Node asTree = metadata.getAsTree(name);
                   DOMSource source = new DOMSource(asTree);
                   StreamResult result = new StreamResult(allOut);
@@ -415,8 +404,7 @@ public class ImgStruct {
          }
 
          meta = allOut.toString();
-      }
-      catch(Exception e) {
+      } catch (Exception e) {
          e.printStackTrace(System.err);
          meta = "<error formatting>";
       }
@@ -426,21 +414,21 @@ public class ImgStruct {
     * Called by threader to free memory
     */
    public synchronized void unloadImage() {
-      if(imageType == Type.ERROR || status == Status.ERROR)
+      if (imageType == Type.ERROR || status == Status.ERROR)
          return;
-      if(CollectionUtil.in(status, Status.PREPARING, Status.READY)) {
+      if (EnumSet.of(Status.PREPARING, Status.READY).contains(status)) {
          image = null;
          status = Status.PRESENT;
       }
    }
 
    public boolean copyLocalFileToDir(File dir) {
-      Path dst = dir.toPath().resolve(remoteLocation.toString().substring(remoteLocation.toString().lastIndexOf('/') + 1));
+      Path dst = dir.toPath()
+            .resolve(remoteLocation.toString().substring(remoteLocation.toString().lastIndexOf('/') + 1));
       try {
          Files.copy(localFile.toPath(), dst);
          return true;
-      }
-      catch(IOException e) {
+      } catch (IOException e) {
          JOptionPane.showMessageDialog(null, "Saving of file " + dst + " failed:\n" + e.getMessage());
          return false;
       }
@@ -452,26 +440,25 @@ public class ImgStruct {
       int result = 1;
       result = prime * result + batchNumber;
       result = prime * result
-         + ((origLocation == null) ? 0 : origLocation.hashCode());
+            + ((origLocation == null) ? 0 : origLocation.hashCode());
       return result;
    }
 
    @Override
    public boolean equals(Object obj) {
-      if(this == obj)
+      if (this == obj)
          return true;
-      if(obj == null)
+      if (obj == null)
          return false;
-      if(getClass() != obj.getClass())
+      if (getClass() != obj.getClass())
          return false;
       ImgStruct other = (ImgStruct) obj;
-      if(batchNumber != other.batchNumber)
+      if (batchNumber != other.batchNumber)
          return false;
-      if(origLocation == null) {
-         if(other.origLocation != null)
+      if (origLocation == null) {
+         if (other.origLocation != null)
             return false;
-      }
-      else if(!origLocation.equals(other.origLocation))
+      } else if (!origLocation.equals(other.origLocation))
          return false;
       return true;
    }
